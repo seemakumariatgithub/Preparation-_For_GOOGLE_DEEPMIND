@@ -547,30 +547,432 @@ Algorithm comparison:
 
 
 ================================================================================================================
+6. Distributed implementation using Redis (13–18 minutes)
+      This is where I would demonstrate L6-level distributed systems knowledge.
+      
+      The interviewer might ask:      
+            "Why can't you store the rate-limit counter in a Java variable?"
 
+    Assume we have four API Gateway instances.
+    
+            GW 1: 25 requests – Local count            
+            GW 2: 25 requests – Local count            
+            GW 3: 25 requests – Local count            
+            GW 4: 25 requests – Local count
+            
+    Total = 100 requests.
+    
+    Suppose the actual rate limit is 100 requests per minute.
+    
+    Each gateway independently maintains its own counter and permits up to 100 requests per minute.
+    
+    Therefore, the total number of accepted requests across all four gateways could reach:    
+    Total Accepted Requests = Number of Gateways × Limit per Gateway    
+    Total Accepted Requests = 4 × 100    
+    Total Accepted Requests = 400 requests per minute
+    
+    This violates the globally configured rate limit of 100 requests per minute.
+
+
+    Solution: Shared distributed state.    
+        Redis provides a centralized logical state accessible by all gateway instances.
+
+    Redis data model
+        For Token Bucket:
+                    Key:   rate:user:12345:customer-profile
+                    
+                    Fields:
+                            tokens       = 75
+                            lastRefill   = 1796100000
+
+        We need two pieces of information:
+                1. Current token count.
+                2. Last refill timestamp.
+
+        The bucket state must be updated atomically.
+        Why atomicity matters
+              Consider two requests arriving simultaneously.
+              Both requests read:
+                      Available tokens = 1
+
+        Both decide that the request is allowed.        
+        Both decrement the token.        
+        The final count may become incorrect.
+        
+        This is a classic race condition.
+
+        Solution: Redis Lua script
+                  -------------------
+          Redis executes a Lua script atomically with respect to other commands on the same Redis server.
+          
+          The operation is:
+          1. Read current token count.
+          2. Read previous timestamp.
+          3. Calculate elapsed time.
+          4. Refill tokens.
+          5. Check availability.
+          6. Consume token if available.
+          7. Persist updated state.
+
+  All these operations execute as one atomic operation.
+
+
+  Lua implementation:
+                    This is a simplified production-oriented starting point. 
+                    It uses integer microtokens to avoid floating-point rounding 
+                    and stores the bucket state in a Redis hash.
+
+        -- KEYS[1] = bucket key
+        -- ARGV[1] = capacity in tokens
+        -- ARGV[2] = refill tokens per second
+        -- ARGV[3] = current time in milliseconds
+        -- ARGV[4] = TTL in seconds
+        
+        local key = KEYS[1]
+        
+        local capacity = tonumber(ARGV[1])
+        local refillRate = tonumber(ARGV[2])
+        local now = tonumber(ARGV[3])
+        local ttl = tonumber(ARGV[4])
+        
+        local SCALE = 1000000
+        
+        local capacityUnits = capacity * SCALE
+        local refillPerSecond = refillRate * SCALE
+        
+        local state = redis.call(
+            'HMGET', key, 'tokens', 'timestamp'
+        )
+        
+        local tokens = tonumber(state[1])
+        local lastTime = tonumber(state[2])
+        
+        if tokens == nil then
+            tokens = capacityUnits
+            lastTime = now
+        end
+        
+        local elapsed = math.max(0, now - lastTime)
+        
+        local refill = math.floor(
+            elapsed * refillPerSecond / 1000
+        )
+        
+        tokens = math.min(
+            capacityUnits,
+            tokens + refill
+        )
+        
+        local allowed = 0
+        
+        if tokens >= SCALE then
+            tokens = tokens - SCALE
+            allowed = 1
+        end
+        
+        redis.call(
+            'HSET', key,
+            'tokens', tokens,
+            'timestamp', now
+        )
+        
+        redis.call('EXPIRE', key, ttl)
+        
+        return {allowed, tokens}
 
 
 
 ================================================================================================================
+Production considerations:
 
+    The simplified implementation illustrates the algorithm, 
+    but production implementation must also handle:
+            - Input validation and safe integer bounds.
+            - Clock synchronization and clock rollback.
+            - Correct TTL calculation based on policy.
+            - Atomicity during Redis failover and replication.
+            - Redis Cluster key-slot routing.
+            - Policy version changes.
+            - Redis script deployment and versioning.
+            - State eviction and recovery.
+
+
+      Also, a client-supplied timestamp should never be trusted. 
+      The timestamp should be generated by a trusted server-side 
+      clock or a carefully controlled time source.
+
+      Why Redis?
+          Capability	                Benefit
+          ---------------              --------------
+          In-memory storage	          Low latency
+          Atomic Lua execution	      Prevents race conditions
+          TTL	                        Automatic expiration
+          Redis Cluster	              Horizontal partitioning
+          Replication	                Improved availability
+          Hash data structure	        Compact bucket state
+
+Important L6 distinction:
+
+            Redis atomic execution guarantees atomicity on the primary processing a particular key.
+            It does not automatically guarantee linearizable state across asynchronous replication,
+            failover and multiple independent regions.
+                        
+            I would explicitly discuss this distinction rather than claiming globally strong consistency.
 
 
 
 ================================================================================================================
+7. Java 21 and Spring Boot implementation (18–22 minutes)
+Now let's translate the architecture into a Java service.
 
+        com.company.ratelimiter
+        │
+        ├── config
+        │   ├── RedisConfig.java
+        │   └── RateLimitConfig.java
+        │
+        ├── controller
+        │   └── RateLimitController.java
+        │
+        ├── service
+        │   ├── RateLimiterService.java
+        │   └── TokenBucketService.java
+        │
+        ├── repository
+        │   └── RedisRateLimitRepository.java
+        │
+        ├── model
+        │   ├── RateLimitPolicy.java
+        │   └── RateLimitDecision.java
+        │
+        ├── strategy
+        │   ├── RateLimitStrategy.java
+        │   └── TokenBucketStrategy.java
+        │
+        └── exception
+            └── RateLimitExceededException.java
+
+----------------------
+Step 1: Define the policy
+        Use a Java record for immutable configuration.
+
+        public record RateLimitPolicy(
+            int capacity,
+            double refillRate,
+            Duration ttl
+        ) {}
+
+Step 2: Define the decision
+
+        public record RateLimitDecision(
+            boolean allowed,
+            long remainingTokens,
+            Duration retryAfter
+        ) {}
+
+Step 3: Define the strategy interface
+
+        public interface RateLimitStrategy {
+        
+            RateLimitDecision allowRequest(
+                String key,
+                RateLimitPolicy policy
+            );
+        }
+
+      This provides abstraction for different algorithms.
+      
+      We can introduce:
+                  - TokenBucketStrategy.
+                  - SlidingWindowStrategy.
+                  - FixedWindowStrategy.
+      The gateway does not need to know the internal algorithm.
+
+
+
+Step 4: Implement the service
+
+              @Service
+              public class RateLimiterService {
+              
+                  private final RateLimitStrategy strategy;
+              
+                  public RateLimiterService(RateLimitStrategy strategy) {
+                      this.strategy = strategy;
+                  }
+              
+                  public RateLimitDecision checkLimit (String userId, RateLimitPolicy policy) {              
+                      String key = "rate:user:" + userId;              
+                      return strategy.allowRequest( key, policy );
+                  }
+              }
+
+Step 5: Gateway integration
+            
+            
+            @Component
+            public class RateLimitFilter  implements GlobalFilter, Ordered {
+            
+                private final RateLimiterService rateLimiter;
+            
+                public RateLimitFilter( RateLimiterService rateLimiter) {
+                    this.rateLimiter = rateLimiter;
+                }
+            
+                @Override
+                public Mono<Void> filter( ServerWebExchange exchange, GatewayFilterChain chain) {
+            
+                    String userId = resolveUserId(exchange);
+            
+                    RateLimitPolicy policy =  getPolicy(exchange);
+            
+                    RateLimitDecision decision = rateLimiter.checkLimit( userId, policy);
+            
+                    if (!decision.allowed()) {            
+                        exchange.getResponse()
+                            .setStatusCode(
+                                HttpStatus.TOO_MANY_REQUESTS
+                            );
+            
+                        exchange.getResponse()
+                            .getHeaders()
+                            .set("Retry-After",
+                                String.valueOf(
+                                    decision.retryAfter()
+                                        .toSeconds()
+                                ));
+            
+                        return exchange.getResponse()
+                            .setComplete();
+                    }
+            
+                    return chain.filter(exchange);
+                }
+            
+                @Override
+                public int getOrder() {
+                    return -100;
+                }
+            
+                // Illustrative placeholders:
+                private String resolveUserId( ServerWebExchange exchange) {
+                    return exchange.getRequest()
+                        .getHeaders()
+                        .getFirst("X-Authenticated-User");
+                }
+            
+                private RateLimitPolicy getPolicy( ServerWebExchange exchange) {
+                    return new RateLimitPolicy(
+                        100, 100.0 / 60,
+                        Duration.ofMinutes(2)
+                    );
+                }
+            }
+
+Important implementation correction for production:
+
+      This is an architectural illustration, not a complete compilable Spring Cloud Gateway implementation.
+      
+      Spring Cloud Gateway is reactive. A production implementation 
+      must not call blocking Redis APIs or perform synchronous 
+      network I/O on a Netty event-loop thread.
+      
+      I would use ReactiveRedisTemplate, reactive script execution, 
+      or another non-blocking Redis client.
+      
+      The filter should return Mono<Void> and compose the asynchronous decision into the request chain.
+================================================================================================================
+Why this design?
+            I am applying:
+                    - Strategy pattern for algorithm selection.
+                    - Dependency injection for implementation flexibility.
+                    - Immutable records for policy and decision models.
+                    - Separation of concerns.
+                    - Reactive programming for non-blocking network calls.
+
+            This makes the system extensible without changing the API Gateway's core request-processing logic.
 
 
 
 ================================================================================================================
+8. Performance optimization (22–25 minutes)
+      This is where I would spend extra time for an L6 interview.
+      
+      A rate limiter executes on the critical path of almost every incoming request.      
+      If it adds 10 ms to every request, the overall application latency increases significantly.
+      
+      My objective would be to minimize:
+                1. Network round trips.
+                2. Serialization overhead.
+                3. Redis operations.
+                4. Lock contention.
+                5. Object allocation.
+                6. Unnecessary configuration lookups.
+    
+      8.1 Local caching of rate-limit policies
 
+      Do not retrieve policy configuration from a database for every request.
+        Instead:
+                    Policy Database
+                          |
+                          v
+                    Configuration Service
+                          |
+                          v
+                    Local Cache
+                          |
+                          v
+                    Rate Limiter
+                    
+        
+        Use a local in-memory cache with versioning and controlled refresh.
+      This removes unnecessary database calls from the request path.
 
+      8.2 Atomic Lua execution
+            Without Lua:
+                        GET tokens
+                        Calculate refill
+                        SET tokens    
+      
+              This requires multiple network operations and creates concurrency problems.              
+              With Lua:
+                        EVALSHA script     
+      
+      The operation is executed atomically in one Redis command.
+      
+      This reduces round trips and avoids interleaving between requests for the same key.
 
+      8.3 Connection pooling
+            Use a properly sized Redis connection pool or an appropriately configured reactive connection model.
+      
+            Avoid:
+            - Creating a connection per request.
+            - Excessive connection counts.
+            - Unbounded waiting for connections.
 
-================================================================================================================
+      8.4 Redis Cluster sharding
+      Distribute keys using a partitioning strategy.
 
+      For example:
+        Shard 1:
+                rate:user:1001
+                rate:user:1002
+      
+        Shard 2:
+                rate:user:2001
+                rate:user:2002
 
+        A very popular user or organization may create a hot key.
+        
+        That key can overload one Redis shard even if the rest of the cluster has sufficient capacity.
+        
+        Possible solutions:
+                - Per-tenant partitioning.
+                - Local token allocation.
+                - Hierarchical rate limiting.
+                - Dedicated capacity for high-volume tenants.
 
-
+        8.5 Local token allocation
 ================================================================================================================
 
 
