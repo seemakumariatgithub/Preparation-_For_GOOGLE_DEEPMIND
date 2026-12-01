@@ -1159,17 +1159,233 @@ I would also use distributed tracing to identify whether latency comes from:
         Failure strategy	       Policy-dependent	               Protect critical services
 
 ================================================================================================================
+12. L6 interview follow-up questions
+      These are the questions I would expect to prepare after the presentation.
+
+            Q1. Why Redis instead of PostgreSQL?
+                PostgreSQL is excellent for durable relational data, 
+                but a rate limiter requires extremely frequent, low-latency state updates.
+            
+            Redis provides:
+                  - In-memory operations.
+                  - Atomic increment/decrement.
+                  - Lua scripting.
+                  - TTL.
+                  - Distributed partitioning.
+
+            I would use PostgreSQL for policy configuration and audit requirements, 
+            not for every request's token update.
+
+          Q2. How do you prevent race conditions?
+              I use Redis Lua scripting to perform read, refill, 
+              decision and update as one atomic operation on the relevant Redis primary.
+          
+          This ensures concurrent requests cannot independently consume the same token.
+
+          Q3. How do you handle clock drift?
+                I would use a trusted server-side time source, 
+                monitor clock synchronization and design refill calculations 
+                to tolerate clock rollback.
+                
+                For strict distributed timing requirements, I would avoid assuming that
+                application-server clocks are perfectly synchronized.
+
+        Q4. What if one customer generates 500,000 requests per second?
+                This becomes a hot-key problem.
+                
+                I would consider:
+                        - Dedicated tenant partitions.
+                        - Local token allocation.
+                        - Hierarchical quota enforcement.
+                        - Per-region allocation.
+                        - Admission control before reaching Redis.
+
+        The correct solution depends on whether the quota must be strictly global or approximately enforced.
+
+        Q5. Can Kafka be used for rate limiting?
+            Kafka can support asynchronous event processing, 
+            analytics and usage aggregation.
+            
+            However, it is not my primary choice for synchronous 
+            request admission because a request generally needs an 
+            immediate allow/reject decision.
 
 
+      Q6. Why not use Java ConcurrentHashMap?
+          It is useful for local rate limiting but does not 
+          provide shared state across gateway instances.
+          
+          I would use it for local protection, not as the only 
+          enforcement mechanism for a distributed quota.
+
+    Q7. Why not use virtual threads?
+          Virtual threads are useful for scalable blocking I/O workloads.
+          
+          However, if I implement the gateway with Spring WebFlux and reactive Redis,
+            I would preserve non-blocking execution rather than introduce blocking calls.
+          
+          Virtual threads are not automatically a performance 
+          improvement for an already non-blocking request path.
+
+    Q8. How do you support dynamic rate-limit changes?
+          I would maintain versioned policies.
+          
+          For example:
+                Policy Version 1: 100 requests/minute
+                
+                Policy Version 2:  200 requests/minute
+
+        Configuration updates would be distributed through an 
+        event mechanism such as Kafka or a configuration service.
+        
+        Gateways refresh local policy caches and apply the new version.
+        
+        For changes to existing token-bucket state, I would explicitly 
+        define whether to preserve, cap or reset existing tokens.
+
+Q9. How do you prevent a DDoS attack?
+          Rate limiting alone is not sufficient.
+          
+          I would combine:
+                        - CDN-level protection.
+                        - WAF.
+                        - IP-based limits.
+                        - Identity-based limits.
+                        - Connection limits.
+                        - Request-size restrictions.
+                        - Bot detection.
+                        - Load shedding.
+
+          The rate limiter is one layer of a broader security architecture.
+
+      Q10. What if Redis replication loses recently updated tokens during failover?
+              This is a particularly good L6 question.
+              
+              Redis replication is generally asynchronous, 
+              so recently acknowledged writes can potentially be lost during failover.
+              
+              I would evaluate the required quota correctness, replication configuration, 
+              persistence and failover behavior.
+              
+              For strict contractual quotas, I would consider a stronger 
+              coordination model instead of assuming Redis replication alone 
+              provides linearizable global enforcement.
+
+================================================================================================================
+13. How to conclude your presentation (28–30 minutes)
+This is the final answer I would deliver to the interviewer.
+
+To summarize, I have designed a distributed rate-limiting system 
+capable of handling high-volume API traffic across multiple 
+gateway instances and geographical regions.
+
+I selected the Token Bucket algorithm because it
+supports controlled bursts while maintaining 
+a predictable average request rate.
+
+Redis provides low-latency distributed state,
+and Lua scripts ensure atomic token consumption, 
+preventing concurrency-related inconsistencies.
+
+From a performance perspective, 
+I have minimized network round trips through atomic script execution,
+local policy caching, connection management and horizontal partitioning.
+
+From a reliability perspective, I have addressed Redis 
+failures using circuit breakers, 
+conservative local fallback mechanisms, 
+load shedding and regional deployment.
+
+One important architectural decision is that I would not sacrifice availability,
+latency or global consistency blindly. 
+The enforcement model would depend on the business 
+criticality of the endpoint and the required quota guarantees.
+
+Finally, I would continuously validate the system using P95 and P99 latency,
+rejection rates, Redis performance, hot-key distribution 
+and failure-injection testing.
+
+My overall objective is to build a rate limiter that is not only scalable,
+but also predictable, resilient and efficient under extreme traffic conditions."
 
 
 ================================================================================================================
+14. Additional L6 depth: What would make this architecture exceptional?
+  I would go one level deeper than the standard interview answer in five areas.
+  A. Hierarchical rate limiting:
+      A single request may be checked against multiple policies.
 
+For example:
 
+      incoming request:
 
-================================================================================================================
+      User limit: 100 requests/min
+      Organization limit: 10,000 requests/min
+      API endpoint limit: 1,000 requests/min
+      Global system limit: 100,000 requests/min
 
+      Allow only when all required limits pass
 
+      A subtle implementation challenge: these checks must be 
+      coordinated carefully. If you consume the user token but 
+      subsequently reject the request due to the organization 
+      limit, you have consumed quota without admitting the request.
+      
+      I would use an atomic multi-key operation when the relevant 
+      keys can be colocated in the same Redis Cluster hash slot, 
+      or design an explicit reservation/refund protocol when they cannot.
+
+B. Weighted rate limiting
+Not all requests have equal cost.
+
+Consider an API platform:
+
+              API	                  Cost units
+              Get customer	        1
+              Search transactions	  5
+              Generate report	      20
+              AI inference	        50
+
+Instead of consuming one token per request, 
+consume tokens based on the resource cost.
+
+This protects backend resources more accurately than request counting.
+
+C. Concurrency limiting versus rate limiting
+      This is a very important distinction.
+      
+      Rate limiting controls how frequently requests enter the system.
+      
+      Concurrency limiting controls how many requests are executing simultaneously.
+
+For example:
+        - Rate limit: 1,000 requests/second.
+        - Concurrency limit: 200 active requests.
+
+I would implement both for expensive downstream services.
+
+D. Load shedding
+            Suppose the payment service is experiencing high 
+            CPU utilization and P99 latency has increased dramatically.
+            
+            Rather than accepting every request simply because the rate 
+            limit has not been exceeded, the system should reject or defer lower-priority work.
+            
+            This is adaptive load shedding.
+
+E. Testing and correctness
+    I would test:
+                1. Requests exactly at the configured threshold.
+                2. Requests immediately before and after window boundaries.
+                3. Simultaneous requests against one token.
+                4. Redis timeout and failover.
+                5. Clock rollback.
+                6. Policy changes while traffic is running.
+                7. Hot-key traffic distribution.
+                8. Multi-region quota allocation.
+
+    For performance testing, I would use a controlled load generator 
+and examine throughput, P95/P99 latency, CPU, memory, Redis command latency and rejection correctness.
 
 ================================================================================================================
 
