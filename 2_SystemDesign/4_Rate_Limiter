@@ -19,16 +19,16 @@ The interviewer should see that you can:
 ================================================================================================================
 1. Interview presentation structure – 30 minutes
 
-Time	      Topic	What you demonstrate
-0–3 min	    Problem definition and requirements	Product thinking
-3–5 min	    Capacity estimation	Scale awareness
-5–8 min	    High-level architecture	System design
-8–13 min	  Rate-limiting algorithms	Technical depth
-13–18 min  	Distributed implementation	Distributed systems
-18–22 min	  Java implementation	Coding expertise
-22–25 min	  Performance optimization	L6 engineering
-25–28 min	  Fault tolerance and reliability	Production ownership
-28–30 min	  Trade-offs and conclusion	Architectural judgment
+Time	      Topic	                                    What you demonstrate
+0–3 min	    Problem definition and requirements	      Product thinking
+3–5 min	    Capacity estimation	                      Scale awareness
+5–8 min	    High-level architecture	                  System design
+8–13 min	  Rate-limiting algorithms	                Technical depth
+13–18 min  	Distributed implementation	              Distributed systems
+18–22 min	  Java implementation	                      Coding expertise
+22–25 min	  Performance optimization	                L6 engineering
+25–28 min	  Fault tolerance and reliability	          Production ownership
+28–30 min	  Trade-offs and conclusion	                Architectural judgment
 
 ================================================================================================================
 2. Problem definition and requirements (0–3 minutes)
