@@ -973,6 +973,212 @@ Why this design?
                 - Dedicated capacity for high-volume tenants.
 
         8.5 Local token allocation
+            For exceptionally high-throughput systems, I would investigate allocating token batches to gateway instances.
+            
+                Example:                
+                          Global quota = 100,000 tokens.                          
+                          Gateway A receives 10,000 tokens.                          
+                          Gateway B receives 10,000 tokens.                          
+                          Gateway C receives 10,000 tokens.
+                          
+                Each gateway consumes locally and requests another batch when necessary.
+                
+                Benefits:
+                        - Fewer Redis operations.
+                        - Reduced network latency.
+                        - Lower Redis CPU utilization.
+                Trade-off:
+                          - Tokens become temporarily reserved.
+                          - Some capacity may remain unused on one gateway while another gateway is exhausted.
+                          - Failure and reassignment become more complex.
+                          - Strict global limits require careful coordination.
+                This is a good example of a deliberate consistency-versus-performance trade-off.
+================================================================================================================
+9. Fault tolerance and reliability (25–28 minutes)
+          The interviewer may ask:          
+                      "What happens if Redis goes down?"
+          
+          There is no universally correct answer. It depends on the protected resource.
+          
+          I would classify endpoints by risk.
+                Fail-open versus fail-closed
+                Scenario	                      Strategy
+                Public product catalogue	      Possibly fail-open with local protection
+                Payment API	                    Prefer fail-closed or strict local enforcement
+                Login API	                      Fail-closed or conservative fallback
+                Internal health endpoint	      Exempt or separately protected
+                Expensive LLM inference	        Fail-closed or tightly bounded fallback
+          
+          Fail-open: If the limiter is unavailable, allow the request.
+          
+          Fail-closed: If the limiter is unavailable, reject the request.
+
+What if Redis becomes unavailable?
+I would introduce three layers of protection.
+
+             Incoming Client Request
+                       |
+                       v
+        +------------------------------+
+        | Layer 1: Distributed Redis   |
+        | Rate Limiter                 |
+        |                              |
+        | Primary Enforcement          |
+        | Shared Global Rate Limit     |
+        +--------------+---------------+
+                       |
+                +------+------+
+                |             |
+              Allowed       Rejected
+                |             |
+                v             v
+        +---------------+   HTTP 429
+        | Layer 2: Local|
+        | Rate Limiter  |
+        |               |
+        | Conservative  |
+        | Fallback      |
+        +-------+-------+
+                |
+                v
+        +------------------------------+
+        | Layer 3: Circuit Breaker     |
+        | and Load Shedding            |
+        |                              |
+        | Prevent Cascading Failures   |
+        +--------------+---------------+
+                       |
+                +------+------+
+                |             |
+             Healthy       Unhealthy /
+                |           Overloaded
+                v             |
+        +---------------+     v
+        | Backend       |  Reject Request
+        | Microservices |  / HTTP 503
+        +-------+-------+
+                |
+                v
+        Return Response
+           to Client
+
+
+Circuit breaker
+        If Redis starts failing:
+                  1. Detect connection errors and timeouts.
+                  2. Open the circuit breaker.
+                  3. Avoid repeatedly calling the unavailable Redis service.
+                  4. Apply the endpoint's configured fallback policy.
+                  5. Retry cautiously after recovery.
+
+        I would avoid unlimited retries because retries can amplify the load during an outage.
+
+  Multi-region architecture
+      Suppose the application runs in:
+          - US East.
+          - Europe.
+          - Asia Pacific.
+      I would deploy regional rate-limiter infrastructure.
+
+  Each region has:
+              - API Gateway.
+              - Rate Limiter.
+              - Regional Redis Cluster.
+              - Backend services.
+
+For globally shared quotas, there are several approaches.
+
+    Option A: Independent regional limits
+    --------------------------------------------
+    Each region receives a quota allocation.
+    
+    For example:   
+                  Global limit = 100,000 requests/minute.
+                  - US = 50,000.
+                  - Europe = 30,000.
+                  - Asia = 20,000.
+
+    This provides predictable capacity and reduces cross-region latency.
+    
+    Option B: Centralized global coordination
+    -----------------------------------------------
+    A centralized quota service allocates capacity across regions.
+    
+    This provides tighter global control but increases cross-region communication and failure dependencies.
+    
+    My choice: 
+            Regional enforcement with centrally managed quota allocation 
+            for most high-throughput APIs. 
+
+            For financially sensitive or contractually strict global quotas, 
+            I would use a stronger coordination mechanism and accept the 
+            additional latency and availability trade-offs.
+
+
+================================================================================================================
+10. Monitoring and observability
+          A production-grade rate limiter must be observable.
+          
+          I would integrate Prometheus, Grafana, distributed tracing and centralized logging.
+
+          Important metrics
+          Metric	                                Purpose
+          --------------                          ---------------
+          rate_limit_allowed_total	              Successful decisions
+          rate_limit_rejected_total	              Rejected requests
+          rate_limit_latency	                    Decision latency
+          redis_command_latency	                  Redis performance
+          redis_connection_errors	                Connectivity
+          rate_limit_hot_keys	Key                 concentration
+          fallback_decisions_total	              Degraded operation
+
+I would monitor RED metrics:
+          - Rate.
+          - Errors.
+          - Duration.
+
+I would also use distributed tracing to identify whether latency comes from:
+          - Gateway processing.
+          - Policy resolution.
+          - Redis operations.
+          - Downstream services.
+
+================================================================================================================
+11. Trade-offs and architectural decisions
+        An L6 engineer must explain why one approach is selected over another.
+        Decision	               My choice	                     Reason
+        Algorithm	               Token Bucket	                   Burst support and efficient state
+        State storage	           Redis	                         Low-latency atomic operations
+        Atomicity	               Lua scripts	                   Avoid race conditions
+        Gateway	                 Spring Cloud Gateway	           Integration with Spring ecosystem
+        Java	                   Java 21	                       Modern runtime and concurrency capabilities
+        Communication	           Reactive Redis	                 Non-blocking I/O
+        Scaling	                 Redis   Cluster	               Horizontal partitioning
+        Configuration	           Local cache	                   Avoid database lookup per request
+        Monitoring	             Prometheus/Grafana	             Operational visibility
+        Failure strategy	       Policy-dependent	               Protect critical services
+
+================================================================================================================
+
+
+
+
+================================================================================================================
+
+
+
+================================================================================================================
+
+
+
+================================================================================================================
+
+
+
+================================================================================================================
+
+
+
 ================================================================================================================
 
 
@@ -983,6 +1189,16 @@ Why this design?
 
 
 ================================================================================================================
+
+
+
+================================================================================================================
+
+
+
+
+================================================================================================================
+
 
 
 ================================================================================================================
