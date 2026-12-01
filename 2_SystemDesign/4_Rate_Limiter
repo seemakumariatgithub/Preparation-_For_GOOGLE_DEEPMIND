@@ -1,1 +1,586 @@
+Target role: Senior / Staff-level Java Software Engineer
+Technology: Java 21, Spring Boot 3.x, Redis, Lua, Kafka, API Gateway, Kubernetes
+Expected level: L6 – Architecture ownership, scalability, performance, distributed systems, 
+                      reliability and trade-off analysis.
+================================================================================================================
+For an L6 interview, 
+    I would not present a rate limiter merely as an algorithmic problem. 
+    I would present it as a globally scalable, low-latency, fault-tolerant distributed infrastructure component.
 
+The interviewer should see that you can:
+1. Clarify ambiguous requirements.
+2. Design a system that handles millions of requests.
+3. Select the right rate-limiting algorithm and justify it.
+4. Solve concurrency and distributed consistency problems.
+5. Minimize latency and resource consumption.
+6. Handle Redis failures, regional failures and traffic spikes.
+7. Make practical engineering trade-offs.
+
+================================================================================================================
+1. Interview presentation structure – 30 minutes
+
+Time	      Topic	What you demonstrate
+0–3 min	    Problem definition and requirements	Product thinking
+3–5 min	    Capacity estimation	Scale awareness
+5–8 min	    High-level architecture	System design
+8–13 min	  Rate-limiting algorithms	Technical depth
+13–18 min  	Distributed implementation	Distributed systems
+18–22 min	  Java implementation	Coding expertise
+22–25 min	  Performance optimization	L6 engineering
+25–28 min	  Fault tolerance and reliability	Production ownership
+28–30 min	  Trade-offs and conclusion	Architectural judgment
+
+================================================================================================================
+2. Problem definition and requirements (0–3 minutes)
+What is a rate limiter?
+    A rate limiter is a system component that controls how many requests a 
+    client can make within a specified time interval.
+
+For example:
+    Suppose an e-commerce platform exposes the following API:
+    GET /api/v1/customer/profile
+
+We want to allow:
+    - 100 requests per minute per customer.
+    - 1,000 requests per minute per API key.
+    - 10,000 requests per minute per organization.
+
+If a customer exceeds the permitted threshold, subsequent requests should be rejected temporarily.
+================================================================================================================
+Why do we need a rate limiter?
+There are five primary reasons.
+
+      1. Protect backend services:      
+              Without rate limiting, a single client could overwhelm downstream services.
+      
+      2. Prevent abuse:      
+              Protect against brute-force login attempts, scraping and API misuse.
+      
+      3. Fair resource allocation:      
+              Ensure that one customer cannot consume all available system resources.
+      
+      4. Cost control:      
+              Prevent uncontrolled consumption of expensive resources such as third-party APIs,
+                LLM inference and database queries.
+      
+      5. Maintain system availability:      
+              Protect services from traffic spikes and cascading failures.
+
+
+================================================================================================================
+Functional requirements:
+    I would identify the following requirements:
+          1. Support rate limits per user, API key, IP and organization.
+          2. Support configurable request limits and time windows.
+          3. Allow requests within the configured limit.
+          4. Reject requests exceeding the limit.
+          5. Return HTTP 429 – Too Many Requests.
+          6. Return retry information to the client.
+          7. Support different limits for different API endpoints.
+          8. Support dynamic configuration changes.
+
+Non-functional requirements
+    These are particularly important at L6.
+    Requirement	                    Target assumption
+    -----------                     ---------------------------
+    Decision                        latency	P99 below 5 ms within the rate-limiter service
+    Availability	                  99.99% target
+    Throughput	                    1 million requests/second globally
+    Scalability	                    Horizontal scaling
+    Consistency	                    Atomic decisions per rate-limit key
+    Fault tolerance	                Redis/node/region failures handled
+    Resource efficiency	            Low memory and network overhead
+
+Important interview statement:
+
+          "I would treat rate limiting as a critical infrastructure component 
+              because every protected API request may pass through it. 
+              Therefore, the limiter must introduce minimal latency 
+              and must not become a single point of failure."
+
+
+================================================================================================================
+3. Capacity estimation (3–5 minutes)
+        Before designing the architecture, I would estimate the expected traffic.
+
+Let's assume:
+            - 10 million active users.
+            - 1 million requests per second globally.
+            - Average request size: 2 KB.
+            - Each user has an independent rate-limit key.
+            - Each Redis key consumes approximately 100–200 bytes, 
+                  including its metadata and storage overhead. 
+                  Actual consumption depends on Redis encoding and deployment.
+
+Request volume:    RPS = 1,000,000
+
+
+Requests per day:  1,000,000 X  86,400
+                    = 86.4 billion requests/day
+Redis operation volume
+        If each request requires one atomic rate-limit operation: 
+                  Redis\ Operations = 1M/second
+
+This is a substantial workload.
+      We cannot assume that one Redis instance can handle this traffic.
+
+Memory estimation:
+        Assume 10 million active rate-limit keys and 200 bytes per key as a rough planning estimate.
+     
+              10M \times 200 = 2GB
+
+       This is only an illustrative estimate. 
+        We must add replication, allocator overhead, fragmentation and operational headroom.
+
+L6 observation:
+
+      "The main scaling challenge is not just counting requests. 
+        It is managing atomic state updates at extremely high concurrency 
+        while controlling network round trips, memory consumption and hot-key contention.
+
+================================================================================================================
+Now I would introduce the overall architecture.
+
+                         +---------------------------+
+                         |          CLIENTS          |
+                         |---------------------------|
+                         | Web / Mobile              |
+                         | Partner APIs              |
+                         | Internal Services         |
+                         +-------------+-------------+
+                                       |
+                                       v
+                         +---------------------------+
+                         |       LOAD BALANCER       |
+                         |  Traffic Distribution     |
+                         +-------------+-------------+
+                                       |
+                  +--------------------+--------------------+
+                  |                    |                    |
+                  v                    v                    v
+          +---------------+    +---------------+    +---------------+
+          |   GATEWAY 1   |    |   GATEWAY 2   |    |   GATEWAY 3   |
+          +-------+-------+    +-------+-------+    +-------+-------+
+                  |                    |                    |
+                  +--------------------+--------------------+
+                                       |
+                                       v
+                         +---------------------------+
+                         |    RATE LIMITER SERVICE   |
+                         |---------------------------|
+                         | 1. Identity Resolution    |
+                         | 2. Policy Lookup          |
+                         | 3. Algorithm              |
+                         | 4. Decision               |
+                         +-------------+-------------+
+                                       |
+                                       v
+                         +---------------------------+
+                         |    DISTRIBUTED REDIS      |
+                         |         CLUSTER           |
+                         +-------------+-------------+
+                                       |
+                    +------------------+------------------+
+                    |                  |                  |
+                    v                  v                  v
+             +-------------+    +-------------+    +-------------+
+             |   SHARD 1   |    |   SHARD 2   |    |   SHARD N   |
+             +-------------+    +-------------+    +-------------+
+                    |                  |                  |
+                    +------------------+------------------+
+                                       |
+                         +---------------------------+
+                         |       REDIS STATE         |
+                         |---------------------------|
+                         | Atomic Counters           |
+                         | Token Bucket State        |
+                         | TTL / Expiration          |
+                         +-------------+-------------+
+                                       |
+                                       v
+                         +---------------------------+
+                         |     RATE LIMIT DECISION   |
+                         +-------------+-------------+
+                                       |
+                              +--------+--------+
+                              |                 |
+                              v                 v
+                         +---------+      +-------------+
+                         | REJECT  |      |   ALLOW     |
+                         | HTTP 429|      |  REQUEST    |
+                         +----+----+      +------+------+
+                              |                  |
+                              v                  v
+                         +---------+      +-------------+
+                         | CLIENT  |      |   BACKEND   |
+                         | RESPONSE|      | MICROSERVICES|
+                         +---------+      +------+------+
+                                                 |
+                              +------------------+------------------+
+                              |                  |                  |
+                              v                  v                  v
+                       +-------------+    +-------------+    +-------------+
+                       |  CUSTOMER   |    |   PAYMENT   |    |   ORDER     |
+                       |  SERVICE    |    |   SERVICE   |    |   SERVICE   |
+                       +-------------+    +-------------+    +-------------+
+                                                 |
+                                                 v
+                                          +-------------+
+                                          |   ACCOUNT   |
+                                          |   SERVICE   |
+                                          +-------------+
+                                                 |
+                                                 v
+                                          +-------------+
+                                          |   RESPONSE  |
+                                          |  TO CLIENT  |
+                                          +-------------+
+
+
+
+================================================================================================================
+Component responsibilities
+        1. API Gateway:
+                      - Receives incoming requests.
+                      - Extracts authentication identity.
+                      - Determines the endpoint and HTTP method.
+                      - Invokes rate-limiting logic.
+                      - Forwards permitted requests.
+
+        2. Rate Limiter Service:
+                      - Resolves the applicable policy.
+                      - Selects the algorithm.
+                      - Executes the rate-limit decision.
+                      - Returns allow or reject.
+
+        3. Redis Cluster:        
+                  Stores distributed rate-limit state.
+        
+                  Examples:
+                          rate:user:12345
+                          rate:apikey:ABC123
+                          rate:org:company001
+
+        4. Configuration service:        
+                      Stores policies such as:
+
+                      {
+                        "api": "/api/v1/customer/profile",
+                        "algorithm": "TOKEN_BUCKET",
+                        "capacity": 100,
+                        "refillRate": 100,
+                        "refillPeriodSeconds": 60
+                      }
+        5. Monitoring:        
+                Tracks:
+                      - Allowed requests.
+                      - Rejected requests.
+                      - Redis latency.
+                      - P95 and P99 decision latency.
+                      - Hot keys.
+                      - Rate-limiter failures.
+================================================================================================================
+5. Rate-limiting algorithms (8–13 minutes)
+          This is an important discussion because the interviewer may ask:
+          
+                "Which algorithm would you choose and why?"
+                
+                There are five commonly discussed algorithms.
+
+    5.1 Fixed Window Counter:
+    ==========================
+              The simplest implementation.              
+              Suppose we allow 100 requests per minute.              
+              We maintain a counter for each minute.
+              
+              Example:
+                  Time	          Requests
+                  10:00–10:01	    100
+                  10:01–10:02	    100
+              
+              Once the counter reaches 100, further requests are rejected.
+
+              Implementation:
+                        INCR rate:user:123:window:1000
+                        EXPIRE key 60
+            Advantages:
+                        - Simple.
+                        - Memory efficient.
+                        - Easy to implement with Redis.
+            Disadvantage: Boundary burst problem.
+                    
+                    Suppose:
+                          - 100 requests arrive at 10:00:59.
+                          - Another 100 requests arrive at 10:01:00.
+                The client can make 200 requests within approximately two seconds, 
+                even though the configured limit is 100 per minute.
+                
+          Verdict: Useful for simple quotas, but not my primary choice for strict traffic smoothing.
+
+--------------------------------------------
+5.2 Sliding Window Log
+        Maintain the timestamp of every request.
+        
+        For every new request:
+                  1. Remove timestamps older than the configured window.
+                  2. Count remaining timestamps.
+                  3. Allow if count is below the threshold.
+                  4. Otherwise reject.
+
+    Example:
+          User: 123
+          
+                    10:00:10
+                    10:00:15
+                    10:00:25
+                    10:00:35
+       
+    For a 60-second window, we count all requests in the previous 60 seconds.
+
+    Advantages:
+              - Accurate sliding-window behavior.
+              - No fixed-window boundary burst.
+    Disadvantages:
+              - High memory consumption.
+              - Every request requires timestamp storage and cleanup.
+              - Expensive for very high traffic.
+
+    Verdict: Appropriate when precise request history is required, but expensive at large scale.
+-------------------------------------------------
+5.3 Sliding Window Counter
+          This combines two fixed windows.
+          
+          Suppose:
+                    - Previous window count = 80.
+                    - Current window count = 40.
+                    - Current window progress = 25%.
+          Estimated count:
+
+                Count = PreviousCount X (1-Progress)  + CurrentCount             
+                        =80 X 0.75 +40
+                        =100
+               
+                This provides an approximation of the sliding-window count.
+                Advantages:
+                          - More accurate than fixed windows.
+                          - Lower memory usage than a sliding log.
+                          - Efficient counter-based implementation.
+                Disadvantage:                
+                          - Approximation rather than exact timestamp tracking.
+
+---------------------------------------------
+5.4 Token Bucket – My preferred choice
+              This is my preferred algorithm for the general-purpose distributed API rate limiter.
+              
+              Imagine a bucket that can hold tokens.              
+              Each incoming request consumes one token.              
+              Tokens are replenished at a fixed rate.              
+              If tokens are available, the request is allowed.              
+              If the bucket is empty, the request is rejected.
+
+                                            START
+                                              |
+                                              v
+                                    +----------------------+
+                                    | Initialize Bucket    |
+                                    |----------------------|
+                                    | Capacity = 100       |
+                                    | Initial Tokens = 100 |
+                                    | Refill Rate = 10/sec |
+                                    +----------+-----------+
+                                               |
+                                               v
+                                    +----------------------+
+                                    | Incoming Request     |
+                                    +----------+-----------+
+                                               |
+                                               v
+                                    +----------------------+
+                                    | Identify Client      |
+                                    | (User ID / API Key)  |
+                                    +----------+-----------+
+                                               |
+                                               v
+                                    +----------------------+
+                                    | Retrieve Bucket      |
+                                    | State from Redis     |
+                                    |----------------------|
+                                    | Available Tokens     |
+                                    | Last Refill Timestamp|
+                                    +----------+-----------+
+                                               |
+                                               v
+                                    +----------------------+
+                                    | Calculate Elapsed    |
+                                    | Time Since Last      |
+                                    | Refill               |
+                                    +----------+-----------+
+                                               |
+                                               v
+                                    +----------------------+
+                                    | Calculate New Tokens |
+                                    |                      |
+                                    | New Tokens =         |
+                                    | Elapsed Time         |
+                                    | x Refill Rate        |
+                                    +----------+-----------+
+                                               |
+                                               v
+                                    +----------------------+
+                                    | Refill Bucket        |
+                                    |                      |
+                                    | Tokens = MIN(        |
+                                    | Capacity,            |
+                                    | Current Tokens +     |
+                                    | New Tokens)          |
+                                    +----------+-----------+
+                                               |
+                                               v
+                                    +----------------------+
+                                    | Are Tokens >= 1 ?    |
+                                    +----------+-----------+
+                                               |
+                                        +------+------+
+                                        |             |
+                                       YES            NO
+                                        |             |
+                                        v             v
+                              +----------------+  +------------------+
+                              | Consume 1      |  | Reject Request   |
+                              | Token          |  |                  |
+                              | Tokens =       |  | HTTP 429         |
+                              | Tokens - 1     |  | Too Many Requests|
+                              +-------+--------+  +--------+---------+
+                                      |                    |
+                                      v                    v
+                              +----------------+  +------------------+
+                              | Update Redis   |  | Return Retry-After|
+                              | Bucket State   |  | (if available)   |
+                              +-------+--------+  +------------------+
+                                      |
+                                      v
+                              +----------------+
+                              | Allow Request  |
+                              | HTTP 2xx       |
+                              +-------+--------+
+                                      |
+                                      v
+                              +----------------+
+                              | Backend        |
+                              | Microservice   |
+                              +-------+--------+
+                                      |
+                                      v
+                              +----------------+
+                              | Return Response|
+                              | to Client      |
+                              +----------------+
+
+Example:
+        - Bucket capacity = 100 tokens.
+        - Refill rate = 100 tokens per minute.
+        - Every request consumes one token.
+
+        If the user sends 50 requests immediately, all 50 can be accepted.
+        
+        If another 60 requests arrive immediately, only 50 additional requests can be accepted,
+        assuming no refill occurred.
+
+        This allows controlled bursts while maintaining a long-term average rate.
+        Token bucket mathematical model
+        Let:
+              - C= maximum bucket capacity.
+              - r = token refill rate per second.
+              - T = elapsed time.
+              - B = current available tokens.
+        New Token Count:  B_new = min(C, B + (r × T))
+          
+        Request Decision:
+                  - If B_new >= 1 → Allow the request (True).
+                  - If B_new < 1 → Reject the request (False).
+          
+        If the Request Is Allowed:          
+                    B_final = B_new - 1
+          
+          Where:
+              - B = Current available token count
+              - B_new = Token count after refill
+              - B_final = Token count after consuming one token
+              - C = Maximum bucket capacity
+              - r = Token refill rate (tokens per second)
+              - T = Elapsed time since the last refill (seconds)
+
+Why I choose Token Bucket
+        1. Supports controlled bursts.
+        2. Provides predictable long-term request rates.
+        3. Requires very little state.
+        4. Can be implemented atomically in Redis.
+        5. Works well for API Gateway traffic.
+        6. Supports different policies per customer and endpoint.
+----------------------------
+
+5.5 Leaky Bucket
+      In a leaky bucket, requests enter a queue and are processed at a fixed rate.
+      Example:
+              - Incoming requests: 1,000 per second.
+              - Processing rate: 100 per second.
+      Requests are queued and processed at a controlled rate.
+      
+      Advantages:
+                  - Smooths incoming traffic.
+                  - Provides predictable processing rates.
+      Disadvantages:
+                    - Introduces queueing latency.
+                    - Requires queue management.
+                    - Can cause memory pressure if the queue grows.
+                    - Needs an overflow policy.
+================================================================================================================
+Algorithm comparison:
+
+        Algorithm	        Burst handling	  Memory	    Accuracy
+        -----------        -------------    ----------  ----------
+        Fixed Window	    Weak	            Low	        Boundary issue
+        Sliding Log	      Strict	          High	      High
+        Sliding Counter	  Moderate	        Low	        Approximate
+        Token Bucket	    Flexible	        Low	        Good
+        Leaky Bucket	    Smooth output	    Medium	    Queue-dependent
+
+
+================================================================================================================
+
+
+
+
+================================================================================================================
+
+
+
+
+================================================================================================================
+
+
+
+
+================================================================================================================
+
+
+
+
+================================================================================================================
+
+
+
+
+================================================================================================================
+
+
+
+================================================================================================================
+
+
+
+
+================================================================================================================
+
+
+================================================================================================================
