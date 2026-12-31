@@ -1,6 +1,5 @@
 2. Basic backtracking problems
-Foundation
- Must solve
+Foundation  Must solve
 
 No.	Problem
 21	Generate all binary strings of length N.
@@ -23,3 +22,54 @@ No.	Problem
 38	Generate combinations with unlimited reuse of elements.
 39	Generate combinations without reusing elements.
 40	Generate all possible subsequences of a string.
+
+=======================================================================================================================
+=======================================================================================================================
+3. Array and combination backtracking
+Foundation to intermediate
+No.	Problem
+41	Subsets (LeetCode 78).
+42	Subsets II (LeetCode 90).
+43	Permutations (LeetCode 46).
+44	Permutations II (LeetCode 47).
+45	Combinations (LeetCode 77).
+46	Combination Sum (LeetCode 39).
+47	Combination Sum II (LeetCode 40).
+48	Combination Sum III (LeetCode 216).
+49	Combination Sum IV (LeetCode 377).
+50	Letter Combinations of a Phone Number (LeetCode 17).
+51	Find all unique combinations with a given XOR.
+52	Find combinations satisfying multiple constraints.
+53	Partition an array into K equal-sum subsets (LeetCode 698).
+54	Matchsticks to Square (LeetCode 473).
+55	Beautiful Arrangement (LeetCode 526).
+56	Maximum compatibility score assignment (LeetCode 1947).
+57	Count arrangements satisfying divisibility constraints.
+58	Generate all possible team combinations under restrictions.
+
+=======================================================================================================================
+=======================================================================================================================
+
+
+
+
+
+
+
+=======================================================================================================================
+=======================================================================================================================
+
+
+
+
+
+
+=======================================================================================================================
+=======================================================================================================================
+
+
+
+
+
+
+
