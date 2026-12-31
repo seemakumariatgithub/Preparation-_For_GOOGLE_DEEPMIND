@@ -1,3 +1,37 @@
+12. Essential LeetCode problem checklist
+Here is the consolidated practice shortlist. These are especially valuable because they cover the major backtracking templates.
+Priority                                	Problem	LeetCode
+P1	Subsets                               	78
+P1	Permutations                           	46
+P1	Combination Sum	                        39
+P1	Combination Sum II	                    40
+P1	Letter Combinations	                    17
+P1	Generate Parentheses	                  22
+P1	Palindrome Partitioning                 131
+P1	Word Search	                            79
+P1	N-Queens	                              51
+P1	Sudoku Solver	                          37
+P1	Restore IP Addresses                  	93
+P1	Word Search II	                        212
+P1	Unique Paths III	                      980
+P2	Subsets II	                            90
+P2	Permutations II	                        47
+P2	Combination Sum III	                    216
+P2	Remove Invalid Parentheses	            301
+P2	Expression Add Operators	              282
+P2	Partition to K Equal Sum Subsets				698
+P2	Matchsticks to Square	            			473
+P2	Beautiful Arrangement	            			526
+P2	Generalized Abbreviation	              320
+P2	Maximum Compatibility Score	            1947
+
+
+
+================================================================================================================
+================================================================================================================
+
+
+
 2. Basic backtracking problems
 Foundation  Must solve
 
