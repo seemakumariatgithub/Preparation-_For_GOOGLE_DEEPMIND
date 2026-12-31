@@ -619,11 +619,31 @@ Level 1 — Recursion Foundation
                               exponential complexity
                               overlapping subproblems
 
+     int[] dp=new int(n+1);
+     Arrays.fill(dp,-1);
+     fib(n,dp);
+     
+     private int fib(int n, int[] dp){
+      if(n==1) return n;
+      if(dp[n]!=-1) return dp[n];
+      dp[n]=fib(n-1,dp) + fib(n-2,dp);
+      return dp[n];
+     }
+
                 3. Power of a Number                
                         Practice:                        
                               recursive reduction
                               divide and conquer
-
+                              
+ public static long power(long x, int n) {
+        long result = 1;
+        while (n > 0) {            
+            if (n % 2 == 1) result *= x;  // If exponent is odd
+            x *= x;  // Square the base
+            n /= 2; // Divide exponent by 2            
+        }
+        return result;
+    }
 
 Level 2 — Backtracking Fundamentals
             4. Subsets  :  LeetCode 78 — Subsets
