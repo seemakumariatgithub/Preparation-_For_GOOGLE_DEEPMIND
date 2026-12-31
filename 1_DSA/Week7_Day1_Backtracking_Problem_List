@@ -1,0 +1,25 @@
+2. Basic backtracking problems
+Foundation
+ Must solve
+
+No.	Problem
+21	Generate all binary strings of length N.
+22	Generate all binary strings without consecutive 1s.
+23	Generate all strings of length N using a given character set.
+24	Generate all subsets of an array.
+25	Generate all subsets of an array containing duplicates.
+26	Generate all permutations of an array.
+27	Generate unique permutations when duplicate elements exist.
+28	Generate all combinations of size K from N elements.
+29	Generate all combinations whose sum equals a target.
+30	Find all subsets whose sum equals a target.
+31	Find all subsets with a specified product.
+32	Generate all possible partitions of a string.
+33	Generate all valid parenthesis combinations.
+34	Generate all possible expressions from a digit string.
+35	Generate all combinations of letters from a phone number.
+36	Generate all possible keypad strings.
+37	Find all combinations of numbers that add up to a target.
+38	Generate combinations with unlimited reuse of elements.
+39	Generate combinations without reusing elements.
+40	Generate all possible subsequences of a string.
